@@ -4,12 +4,14 @@ import (
 	"archive/zip"
 	"bytes"
 	"compress/gzip"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestDownloadOrCacheGzip(t *testing.T) {
@@ -112,5 +114,45 @@ func TestDownloadOrCacheZipTransform(t *testing.T) {
 	entries, _ := os.ReadDir(filepath.Dir(file))
 	if len(entries) != 1 {
 		t.Errorf("temporary files left behind: %v", entries)
+	}
+}
+
+func TestDownloadOrCacheResume(t *testing.T) {
+	content := bytes.Repeat([]byte("1,2,US\n"), 10000)
+
+	var ranges []string
+	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		ranges = append(ranges, r.Header.Get("Range"))
+		if len(ranges) == 1 {
+			// Announce the whole file but cut the connection halfway through.
+			rw.Header().Set("ETag", `"v1"`)
+			rw.Header().Set("Content-Length", fmt.Sprint(len(content)))
+			_, _ = rw.Write(content[:len(content)/2])
+			rw.(http.Flusher).Flush()
+			conn, _, err := rw.(http.Hijacker).Hijack()
+			if err == nil {
+				_ = conn.Close()
+			}
+			return
+		}
+		rw.Header().Set("ETag", `"v1"`)
+		http.ServeContent(rw, r, "db.csv", time.Time{}, bytes.NewReader(content))
+	}))
+	defer srv.Close()
+
+	u, _ := url.Parse(srv.URL + "/db.csv")
+	file, _, err := downloadOrCache(t.TempDir(), u, true, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, content) {
+		t.Fatalf("content mismatch: got %d bytes, want %d", len(got), len(content))
+	}
+	if len(ranges) != 2 || ranges[0] != "" || ranges[1] != fmt.Sprintf("bytes=%d-", len(content)/2) {
+		t.Fatalf("unexpected requests: %q", ranges)
 	}
 }

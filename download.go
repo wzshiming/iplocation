@@ -16,6 +16,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/wzshiming/httpseek"
 )
 
 // Transform rewrites a downloaded database before it is cached,
@@ -33,21 +35,28 @@ const (
 // httpClient downloads databases. Some are hundreds of megabytes, so the
 // whole transfer may take a while, but a server that stops answering must
 // not hang an update forever.
+//
+// A transfer cut off midway is resumed with a Range request from where it
+// stopped instead of starting over; If-Range with the response's ETag or
+// Last-Modified makes sure a file that changed in between is not spliced
+// with its old content.
 var httpClient = &http.Client{
-	Timeout: 30 * time.Minute,
-	Transport: &http.Transport{
-		Proxy: http.ProxyFromEnvironment,
-		DialContext: (&net.Dialer{
-			Timeout:   30 * time.Second,
-			KeepAlive: 30 * time.Second,
-		}).DialContext,
-		ForceAttemptHTTP2:     true,
-		MaxIdleConns:          10,
-		IdleConnTimeout:       90 * time.Second,
-		TLSHandshakeTimeout:   10 * time.Second,
-		ResponseHeaderTimeout: time.Minute,
-		ExpectContinueTimeout: time.Second,
-	},
+	Timeout:   30 * time.Minute,
+	Transport: httpseek.NewMustReaderTransport(baseTransport, httpseek.RetryWithBackoff(5, time.Second)),
+}
+
+var baseTransport = &http.Transport{
+	Proxy: http.ProxyFromEnvironment,
+	DialContext: (&net.Dialer{
+		Timeout:   30 * time.Second,
+		KeepAlive: 30 * time.Second,
+	}).DialContext,
+	ForceAttemptHTTP2:     true,
+	MaxIdleConns:          10,
+	IdleConnTimeout:       90 * time.Second,
+	TLSHandshakeTimeout:   10 * time.Second,
+	ResponseHeaderTimeout: time.Minute,
+	ExpectContinueTimeout: time.Second,
 }
 
 // cacheFile returns the local path a remote file is cached at.

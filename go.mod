@@ -5,6 +5,7 @@ go 1.22
 require (
 	github.com/spf13/cobra v1.8.1
 	github.com/wzshiming/bsbf v0.0.0-20261214085723-64290e412c34
+	github.com/wzshiming/httpseek v0.8.0
 )
 
 require (
