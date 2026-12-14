@@ -26,7 +26,29 @@ func keySepAfter2(s byte) func(a []byte) ([]byte, []byte) {
 	}
 }
 
+// trimLeadingZeros removes leading '0' characters so that numbers with and
+// without zero padding (e.g. "01000100" and "1000100") compare as equal.
+func trimLeadingZeros(a []byte) []byte {
+	for len(a) > 0 && a[0] == '0' {
+		a = a[1:]
+	}
+	return a
+}
+
+// lowerHexDigit folds the ASCII letters A-F to a-f, leaving digits unchanged.
+func lowerHexDigit(c byte) byte {
+	if c >= 'A' && c <= 'Z' {
+		return c + ('a' - 'A')
+	}
+	return c
+}
+
+// anyNumberCompare compares two unsigned decimal or hexadecimal numbers
+// encoded as text. Leading zeros and the letter case of hex digits are ignored,
+// so data files that are zero padded or upper case match the generated keys.
 func anyNumberCompare(a, b []byte) int {
+	a = trimLeadingZeros(a)
+	b = trimLeadingZeros(b)
 	if len(a) != len(b) {
 		if len(a) < len(b) {
 			return -1
@@ -34,7 +56,16 @@ func anyNumberCompare(a, b []byte) int {
 		return 1
 	}
 
-	return bytes.Compare(a, b)
+	for i := range a {
+		ca, cb := lowerHexDigit(a[i]), lowerHexDigit(b[i])
+		if ca != cb {
+			if ca < cb {
+				return -1
+			}
+			return 1
+		}
+	}
+	return 0
 }
 
 func cmpInBetween(s byte) func(a, b []byte) int {

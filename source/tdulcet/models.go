@@ -31,7 +31,7 @@ func (c *City1) String() string {
 type City2 struct {
 	CountryCode string      `json:"countryCode"`
 	State1      string      `json:"state1"`
-	State2      string      `json:"State2,omitempty"`
+	State2      string      `json:"state2,omitempty"`
 	City        string      `json:"city"`
 	Latitude    json.Number `json:"latitude"`
 	Longitude   json.Number `json:"longitude"`

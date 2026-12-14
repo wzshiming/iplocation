@@ -25,14 +25,23 @@ func newSourceWrapper[T any](ipv4, ipv6 *iplocation.LazyDB[T]) Source {
 }
 
 func (s sourceWrapper[T]) Lookup(addr netip.Addr) (any, error) {
+	// IPv4-mapped IPv6 addresses (::ffff:a.b.c.d) are only in the IPv4 databases.
+	addr = addr.Unmap()
 	if addr.Is4() {
 		return s.ipv4.Lookup(addr)
 	}
 	return s.ipv6.Lookup(addr)
 }
 
+var (
+	sapicsOriginASN     = newSourceWrapper(sapics.OriginASNIPv4, sapics.OriginASNIPv6)
+	sapicsServerCountry = newSourceWrapper(sapics.ServerCountryIPv4, sapics.ServerCountryIPv6)
+	tdulcetGeoWhoisAsn  = newSourceWrapper(tdulcet.GeoWhoisAsnCountryIPv4, tdulcet.GeoWhoisAsnCountryIPv6)
+)
+
 var Sources = map[string]Source{
-	"tdulcet-geowhoisasn-country": newSourceWrapper(tdulcet.GeoWhoisAsnCountryIPv4, tdulcet.GeoWhoisAsnCountryIPv6),
+	"tdulcet-geowhoisasn-country": tdulcetGeoWhoisAsn,
+	"tdulcet-server-country":      tdulcetGeoWhoisAsn,
 	"tdulcet-iptoasn-country":     newSourceWrapper(tdulcet.IptoasnCountryIPv4, tdulcet.IptoasnCountryIPv6),
 	"tdulcet-ipinfo-country":      newSourceWrapper(tdulcet.IpinfoCountryIPv4, tdulcet.IpinfoCountryIPv6),
 
@@ -45,10 +54,9 @@ var Sources = map[string]Source{
 	"tdulcet-geolite2-country": newSourceWrapper(tdulcet.Geolite2CountryIPv4, tdulcet.Geolite2CountryIPv6),
 	"tdulcet-geolite2-city":    newSourceWrapper(tdulcet.Geolite2CityIPv4, tdulcet.Geolite2CityIPv6),
 
-	"sapics-routeviewsasndbip-asn": newSourceWrapper(sapics.RouteViewsAsnDbipASNIPv4, sapics.RouteViewsAsnDbipASNIPv6),
-	"sapics-asn-country":           newSourceWrapper(sapics.AsnCountryIPv4, sapics.AsnCountryIPv6),
-	"sapics-geoasn-country":        newSourceWrapper(sapics.GeoAsnCountryIPv4, sapics.GeoAsnCountryIPv6),
-	"sapics-geowhoisasn-country":   newSourceWrapper(sapics.GeoWhoisAsnCountryIPv4, sapics.GeoWhoisAsnCountryIPv6),
+	"sapics-origin-asn":     sapicsOriginASN,
+	"sapics-user-country":   newSourceWrapper(sapics.UserCountryIPv4, sapics.UserCountryIPv6),
+	"sapics-server-country": sapicsServerCountry,
 
 	"sapics-iptoasn-asn":     newSourceWrapper(sapics.IptoasnASNIPv4, sapics.IptoasnASNIPv6),
 	"sapics-iptoasn-country": newSourceWrapper(sapics.IptoasnCountryIPv4, sapics.IptoasnCountryIPv6),
@@ -60,4 +68,11 @@ var Sources = map[string]Source{
 	"sapics-dbip-asn":     newSourceWrapper(sapics.DbipASNIPv4, sapics.DbipASNIPv6),
 	"sapics-dbip-country": newSourceWrapper(sapics.DbipCountryIPv4, sapics.DbipCountryIPv6),
 	"sapics-dbip-city":    newSourceWrapper(sapics.DbipCityIPv4, sapics.DbipCityIPv6),
+
+	// Deprecated: upstream no longer publishes these databases,
+	// they are kept as aliases of their replacements.
+	"sapics-routeviewsasndbip-asn": sapicsOriginASN,
+	"sapics-asn-country":           sapicsServerCountry,
+	"sapics-geoasn-country":        sapicsServerCountry,
+	"sapics-geowhoisasn-country":   sapicsServerCountry,
 }
