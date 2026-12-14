@@ -1,6 +1,7 @@
 package iplocation
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -86,9 +87,19 @@ func (d *RawDB) Lookup(addr netip.Addr) ([]byte, error) {
 	if !ok {
 		return nil, fmt.Errorf("%w: ip %s", ErrNotFound, addr)
 	}
-	return iter.Value(), nil
+	// The value points into the file mapping, which is released when the
+	// database is closed: hand out a copy so it stays valid.
+	return bytes.Clone(iter.Value()), nil
 }
 
+// Reload maps the file again, e.g. after it was changed.
 func (d *RawDB) Reload() error {
-	return d.db.Reload()
+	return d.Close()
+}
+
+// Close releases the file mapping. A later Lookup maps the file again,
+// so Close may also be used to pick up a file that was replaced.
+// It must not run concurrently with Lookup.
+func (d *RawDB) Close() error {
+	return d.db.Close()
 }
