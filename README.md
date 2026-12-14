@@ -21,12 +21,20 @@ iplocation server --addr :8080   # GET /api/ip/{ip}/{asn|country|city}?provider=
 | | city | `geolite2`, `dbip` | twice weekly / monthly |
 | [tdulcet/ip-geolocation-dbs](https://gitlab.com/tdulcet/ip-geolocation-dbs) | country | `server` (`geowhoisasn`), `iptoasn`, `ipinfo`, `geolite2`, `dbip`, `ip2location` | daily / weekly / monthly |
 | | city | `geolite2`, `dbip`, `ip2location` | weekly / monthly |
+| | city (localized) | `geolite2-{en,de,es,fr,ja,pt-br,ru,zh-cn}` | weekly |
+| [iptoasn.com](https://iptoasn.com/) | asn, country | `ip2asn` | hourly (checked every 12h) |
+| [IPLocate](https://github.com/iplocate/ip-address-databases) | asn, country | `free` | daily |
 
-Source names are `{provider}-{source}-{kind}`, e.g. `sapics-geolite2-city`.
+Source names are `{provider}-{source}-{kind}`, e.g. `sapics-geolite2-city`
+or `tdulcet-geolite2-zh-cn-city` (server: `?provider=tdulcet&source=geolite2-zh-cn`).
+
+Supported database formats: ranges as decimal or hexadecimal numbers,
+ranges as IP addresses, and CIDR prefixes. Nested or unsorted CIDR prefixes
+(as published by IPLocate) are flattened into sorted ranges after download.
 
 The sapics `routeviewsasndbip-asn`, `asn-country`, `geoasn-country` and
 `geowhoisasn-country` databases are no longer published upstream; these names
 are kept as aliases of `origin-asn` and `server-country`.
 
 Please follow the license of each database (GeoLite2 EULA, CC BY 4.0 for DB-IP,
-CC BY-SA 4.0 for IPinfo and IP2Location, PDDL for the others).
+CC BY-SA 4.0 for IPinfo, IP2Location and IPLocate, PDDL for the others).

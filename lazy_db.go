@@ -25,19 +25,42 @@ type LazyDB[T any] struct {
 	// nextRetry delays the next remote update after a failed attempt,
 	// so an unreachable source is not downloaded again on every lookup.
 	nextRetry time.Time
+	// transform rewrites remote files after download.
+	transform Transform
 
 	mut sync.Mutex
 }
 
-func MustLazyDB[T any](dbPath string, sep byte, rangeKind RangeKind, cacheLevel int, updateInterval time.Duration) *LazyDB[T] {
-	db, err := NewLazyDB[T](dbPath, sep, rangeKind, cacheLevel, updateInterval)
+// LazyDBOption configures a LazyDB.
+type LazyDBOption func(o *lazyDBOptions)
+
+type lazyDBOptions struct {
+	transform Transform
+}
+
+// WithTransform rewrites the remote file after it is downloaded and
+// decompressed, before it is cached and searched. It is not applied to
+// local files.
+func WithTransform(t Transform) LazyDBOption {
+	return func(o *lazyDBOptions) {
+		o.transform = t
+	}
+}
+
+func MustLazyDB[T any](dbPath string, sep byte, rangeKind RangeKind, cacheLevel int, updateInterval time.Duration, opts ...LazyDBOption) *LazyDB[T] {
+	db, err := NewLazyDB[T](dbPath, sep, rangeKind, cacheLevel, updateInterval, opts...)
 	if err != nil {
 		panic(err)
 	}
 	return db
 }
 
-func NewLazyDB[T any](dbPath string, sep byte, rangeKind RangeKind, cacheLevel int, updateInterval time.Duration) (*LazyDB[T], error) {
+func NewLazyDB[T any](dbPath string, sep byte, rangeKind RangeKind, cacheLevel int, updateInterval time.Duration, opts ...LazyDBOption) (*LazyDB[T], error) {
+	var o lazyDBOptions
+	for _, opt := range opts {
+		opt(&o)
+	}
+
 	u, err := url.Parse(dbPath)
 	if err != nil {
 		return nil, err
@@ -54,6 +77,7 @@ func NewLazyDB[T any](dbPath string, sep byte, rangeKind RangeKind, cacheLevel i
 		cacheLevel:      cacheLevel,
 		cachePath:       path.Join(homeDir, ".iplocation"),
 		updatedInterval: updateInterval,
+		transform:       o.transform,
 	}, nil
 }
 
@@ -63,7 +87,7 @@ func (d *LazyDB[T]) retryInterval() time.Duration {
 }
 
 func (d *LazyDB[T]) updateFromRemote() {
-	_, modTime, err := downloadOrCache(d.cachePath, d.dbPath, true)
+	_, modTime, err := downloadOrCache(d.cachePath, d.dbPath, true, d.transform)
 	d.mut.Lock()
 	defer d.mut.Unlock()
 	if err == nil {
@@ -96,7 +120,7 @@ func (d *LazyDB[T]) init() error {
 	switch d.dbPath.Scheme {
 	case "http", "https":
 		if d.db == nil {
-			path, modTime, err := downloadOrCache(d.cachePath, d.dbPath, false)
+			path, modTime, err := downloadOrCache(d.cachePath, d.dbPath, false, d.transform)
 			if err != nil {
 				return fmt.Errorf("unable to download %s file: %w", d.dbPath, err)
 			}

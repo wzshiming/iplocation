@@ -4,6 +4,8 @@ import (
 	"net/netip"
 
 	"github.com/wzshiming/iplocation"
+	"github.com/wzshiming/iplocation/source/iplocate"
+	"github.com/wzshiming/iplocation/source/iptoasn"
 	"github.com/wzshiming/iplocation/source/sapics"
 	"github.com/wzshiming/iplocation/source/tdulcet"
 )
@@ -37,6 +39,11 @@ var (
 	sapicsOriginASN     = newSourceWrapper(sapics.OriginASNIPv4, sapics.OriginASNIPv6)
 	sapicsServerCountry = newSourceWrapper(sapics.ServerCountryIPv4, sapics.ServerCountryIPv6)
 	tdulcetGeoWhoisAsn  = newSourceWrapper(tdulcet.GeoWhoisAsnCountryIPv4, tdulcet.GeoWhoisAsnCountryIPv6)
+
+	tdulcetGeolite2CityEN = newSourceWrapper(tdulcet.Geolite2CityIPv4, tdulcet.Geolite2CityIPv6)
+
+	// The ip2asn rows carry both the AS and its country.
+	iptoasnIP2ASN = newSourceWrapper(iptoasn.ASNIPv4, iptoasn.ASNIPv6)
 )
 
 var Sources = map[string]Source{
@@ -52,7 +59,17 @@ var Sources = map[string]Source{
 	"tdulcet-ip2location-city":    newSourceWrapper(tdulcet.Ip2locationCityIPv4, tdulcet.Ip2locationCityIPv6),
 
 	"tdulcet-geolite2-country": newSourceWrapper(tdulcet.Geolite2CountryIPv4, tdulcet.Geolite2CountryIPv6),
-	"tdulcet-geolite2-city":    newSourceWrapper(tdulcet.Geolite2CityIPv4, tdulcet.Geolite2CityIPv6),
+	"tdulcet-geolite2-city":    tdulcetGeolite2CityEN,
+
+	// Localized GeoLite2 city names.
+	"tdulcet-geolite2-en-city":    tdulcetGeolite2CityEN,
+	"tdulcet-geolite2-de-city":    newSourceWrapper(tdulcet.Geolite2CityIPv4DE, tdulcet.Geolite2CityIPv6DE),
+	"tdulcet-geolite2-es-city":    newSourceWrapper(tdulcet.Geolite2CityIPv4ES, tdulcet.Geolite2CityIPv6ES),
+	"tdulcet-geolite2-fr-city":    newSourceWrapper(tdulcet.Geolite2CityIPv4FR, tdulcet.Geolite2CityIPv6FR),
+	"tdulcet-geolite2-ja-city":    newSourceWrapper(tdulcet.Geolite2CityIPv4JA, tdulcet.Geolite2CityIPv6JA),
+	"tdulcet-geolite2-pt-br-city": newSourceWrapper(tdulcet.Geolite2CityIPv4PTBR, tdulcet.Geolite2CityIPv6PTBR),
+	"tdulcet-geolite2-ru-city":    newSourceWrapper(tdulcet.Geolite2CityIPv4RU, tdulcet.Geolite2CityIPv6RU),
+	"tdulcet-geolite2-zh-cn-city": newSourceWrapper(tdulcet.Geolite2CityIPv4ZHCN, tdulcet.Geolite2CityIPv6ZHCN),
 
 	"sapics-origin-asn":     sapicsOriginASN,
 	"sapics-user-country":   newSourceWrapper(sapics.UserCountryIPv4, sapics.UserCountryIPv6),
@@ -68,6 +85,12 @@ var Sources = map[string]Source{
 	"sapics-dbip-asn":     newSourceWrapper(sapics.DbipASNIPv4, sapics.DbipASNIPv6),
 	"sapics-dbip-country": newSourceWrapper(sapics.DbipCountryIPv4, sapics.DbipCountryIPv6),
 	"sapics-dbip-city":    newSourceWrapper(sapics.DbipCityIPv4, sapics.DbipCityIPv6),
+
+	"iptoasn-ip2asn-asn":     iptoasnIP2ASN,
+	"iptoasn-ip2asn-country": iptoasnIP2ASN,
+
+	"iplocate-free-asn":     newSourceWrapper(iplocate.ASNDB, iplocate.ASNDB),
+	"iplocate-free-country": newSourceWrapper(iplocate.CountryDB, iplocate.CountryDB),
 
 	// Deprecated: upstream no longer publishes these databases,
 	// they are kept as aliases of their replacements.
