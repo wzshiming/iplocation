@@ -1,6 +1,8 @@
 package source
 
 import (
+	"errors"
+	"fmt"
 	"net/netip"
 
 	"github.com/wzshiming/iplocation"
@@ -14,6 +16,22 @@ type Source interface {
 	Lookup(addr netip.Addr) (any, error)
 }
 
+// ErrUnknownSource is returned by New for a name that is not in Sources.
+var ErrUnknownSource = errors.New("unknown source")
+
+// New returns a fresh copy of the named source with opts applied, e.g.
+// WithCachePath or WithUpdateInterval. Unlike the shared values in Sources,
+// it has its own cache and download state.
+func New(name string, opts ...iplocation.LazyDBOption) (Source, error) {
+	src, ok := Sources[name]
+	if !ok {
+		return nil, fmt.Errorf("%w: %s", ErrUnknownSource, name)
+	}
+	return src.(interface {
+		with(opts []iplocation.LazyDBOption) (Source, error)
+	}).with(opts)
+}
+
 type sourceWrapper[T any] struct {
 	ipv4 *iplocation.LazyDB[T]
 	ipv6 *iplocation.LazyDB[T]
@@ -24,6 +42,22 @@ func newSourceWrapper[T any](ipv4, ipv6 *iplocation.LazyDB[T]) Source {
 		ipv4: ipv4,
 		ipv6: ipv6,
 	}
+}
+
+func (s sourceWrapper[T]) with(opts []iplocation.LazyDBOption) (Source, error) {
+	ipv4, err := s.ipv4.With(opts...)
+	if err != nil {
+		return nil, err
+	}
+	// Some databases hold both families in one file.
+	ipv6 := ipv4
+	if s.ipv6 != s.ipv4 {
+		ipv6, err = s.ipv6.With(opts...)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return newSourceWrapper(ipv4, ipv6), nil
 }
 
 func (s sourceWrapper[T]) Lookup(addr netip.Addr) (any, error) {
