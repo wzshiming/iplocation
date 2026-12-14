@@ -12,19 +12,19 @@ import (
 	"time"
 )
 
-func downloadOrCache(cachePath string, u *url.URL, force bool) (string, time.Time, error) {
-	req, err := http.NewRequest(http.MethodGet, u.String(), nil)
-	if err != nil {
-		return "", time.Time{}, err
-	}
-
-	var isGzip bool
-	if strings.HasSuffix(u.Path, ".gz") {
+// cacheFile returns the local path a remote file is cached at.
+// A ".gz" suffix is dropped because the file is stored decompressed.
+func cacheFile(cachePath string, u *url.URL) (file string, isGzip bool) {
+	p := u.Path
+	if strings.HasSuffix(p, ".gz") {
 		isGzip = true
-		u.Path = strings.TrimSuffix(u.Path, ".gz")
+		p = strings.TrimSuffix(p, ".gz")
 	}
+	return path.Join(cachePath, u.Host, p), isGzip
+}
 
-	file := path.Join(cachePath, u.Host, u.Path)
+func downloadOrCache(cachePath string, u *url.URL, force bool) (string, time.Time, error) {
+	file, isGzip := cacheFile(cachePath, u)
 
 	if !force {
 		fi, err := os.Stat(file)
@@ -33,6 +33,10 @@ func downloadOrCache(cachePath string, u *url.URL, force bool) (string, time.Tim
 		}
 	}
 
+	req, err := http.NewRequest(http.MethodGet, u.String(), nil)
+	if err != nil {
+		return "", time.Time{}, err
+	}
 	req.Header.Set("User-Agent", "wzshiming/iplocation")
 
 	resp, err := http.DefaultClient.Do(req)
@@ -42,7 +46,7 @@ func downloadOrCache(cachePath string, u *url.URL, force bool) (string, time.Tim
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return "", time.Time{}, fmt.Errorf("unexpected status code: %d", resp.StatusCode)
+		return "", time.Time{}, fmt.Errorf("unexpected status code %d for %s", resp.StatusCode, u)
 	}
 
 	err = os.MkdirAll(path.Dir(file), 0700)
@@ -50,32 +54,43 @@ func downloadOrCache(cachePath string, u *url.URL, force bool) (string, time.Tim
 		return "", time.Time{}, err
 	}
 
-	f, err := os.OpenFile(file+".tmp", os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0600)
+	tmp := file + ".tmp"
+	err = writeBody(tmp, resp.Body, isGzip)
 	if err != nil {
+		_ = os.Remove(tmp)
 		return "", time.Time{}, err
 	}
-	defer f.Close()
 
-	var body io.Reader = resp.Body
+	err = os.Rename(tmp, file)
+	if err != nil {
+		_ = os.Remove(tmp)
+		return "", time.Time{}, err
+	}
+	return file, time.Now(), nil
+}
+
+// writeBody writes body to file, decompressing it first if isGzip is set.
+// The file is closed before returning so it can be renamed on every platform.
+func writeBody(file string, body io.Reader, isGzip bool) error {
+	f, err := os.OpenFile(file, os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0600)
+	if err != nil {
+		return err
+	}
 
 	if isGzip {
 		r, err := gzip.NewReader(body)
 		if err != nil {
-			return "", time.Time{}, err
+			_ = f.Close()
+			return err
 		}
 		defer r.Close()
-
 		body = r
 	}
 
 	_, err = io.Copy(f, body)
 	if err != nil {
-		return "", time.Time{}, err
+		_ = f.Close()
+		return err
 	}
-
-	err = os.Rename(file+".tmp", file)
-	if err != nil {
-		return "", time.Time{}, err
-	}
-	return file, time.Now(), nil
+	return f.Close()
 }

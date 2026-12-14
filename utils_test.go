@@ -34,6 +34,14 @@ func TestAnyNumberCompare(t *testing.T) {
 		{"10", "9", 1},
 		{"10", "10", 0},
 		{"0a", "0b", -1},
+		// zero padding is ignored
+		{"01000100", "1000100", 0},
+		{"0ff", "100", -1},
+		{"0", "", 0},
+		// hex digit case is ignored
+		{"ABCDEF", "abcdef", 0},
+		{"1000100", "10001FF", -1},
+		{"a", "9", 1},
 	}
 	for _, tt := range tests {
 		if got := anyNumberCompare([]byte(tt.a), []byte(tt.b)); got != tt.want {
@@ -156,5 +164,46 @@ func TestDBLookup(t *testing.T) {
 
 	if _, err := NewDB[record](path, ',', CIDR, 0); err == nil {
 		t.Error("expected error for unsupported range kind")
+	}
+}
+
+func TestDBLookupHexUnpadded(t *testing.T) {
+	// tdulcet databases store hex numbers without zero padding.
+	data := "1000000\t10000ff\tAU\n" +
+		"1000100\t10003FF\tCN\n" +
+		"8080800\t80808ff\tUS\n" +
+		"72727200\t727272ff\tCN\n"
+	path := filepath.Join(t.TempDir(), "db.tsv")
+	if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	type record struct {
+		Country string
+	}
+	db, err := NewDB[record](path, '\t', HexRange, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tests := []struct {
+		ip      string
+		country string
+	}{
+		{"1.0.0.1", "AU"},
+		{"1.0.1.5", "CN"},
+		{"1.0.3.255", "CN"},
+		{"8.8.8.8", "US"},
+		{"114.114.114.114", "CN"},
+	}
+	for _, tt := range tests {
+		r, err := db.Lookup(netip.MustParseAddr(tt.ip))
+		if err != nil {
+			t.Errorf("Lookup(%s): %v", tt.ip, err)
+			continue
+		}
+		if r.Country != tt.country {
+			t.Errorf("Lookup(%s).Country = %q; want %q", tt.ip, r.Country, tt.country)
+		}
 	}
 }

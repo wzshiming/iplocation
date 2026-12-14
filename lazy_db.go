@@ -22,6 +22,9 @@ type LazyDB[T any] struct {
 	updating        bool
 	updated         time.Time
 	updatedInterval time.Duration
+	// nextRetry delays the next remote update after a failed attempt,
+	// so an unreachable source is not downloaded again on every lookup.
+	nextRetry time.Time
 
 	mut sync.Mutex
 }
@@ -54,13 +57,22 @@ func NewLazyDB[T any](dbPath string, sep byte, rangeKind RangeKind, cacheLevel i
 	}, nil
 }
 
+// retryInterval is how long to wait after a failed remote update.
+func (d *LazyDB[T]) retryInterval() time.Duration {
+	return min(d.updatedInterval, time.Hour)
+}
+
 func (d *LazyDB[T]) updateFromRemote() {
 	_, modTime, err := downloadOrCache(d.cachePath, d.dbPath, true)
 	d.mut.Lock()
 	defer d.mut.Unlock()
 	if err == nil {
-		_ = d.db.Reload()
+		err = d.db.Reload()
+	}
+	if err == nil {
 		d.updated = modTime
+	} else {
+		d.nextRetry = time.Now().Add(d.retryInterval())
 	}
 	d.updating = false
 }
@@ -73,6 +85,10 @@ func (d *LazyDB[T]) init() error {
 	}
 
 	if !d.updated.IsZero() && time.Since(d.updated) < d.updatedInterval {
+		return nil
+	}
+
+	if d.db != nil && time.Now().Before(d.nextRetry) {
 		return nil
 	}
 
@@ -108,10 +124,12 @@ func (d *LazyDB[T]) init() error {
 			modTime := fi.ModTime()
 			if d.updated.IsZero() {
 				d.updated = modTime
-			} else {
-				if d.updated.Before(modTime) {
-					return d.db.Reload()
+			} else if d.updated.Before(modTime) {
+				err = d.db.Reload()
+				if err != nil {
+					return err
 				}
+				d.updated = modTime
 			}
 		}
 	}

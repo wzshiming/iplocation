@@ -1,1 +1,32 @@
 # iplocation
+
+IP to ASN / country / city lookup backed by free, regularly updated databases.
+Databases are downloaded on first use, cached in `~/.iplocation`, and refreshed
+in the background following the upstream update schedule.
+
+## Usage
+
+```bash
+iplocation list
+iplocation query --source sapics-user-country 8.8.8.8
+iplocation server --addr :8080   # GET /api/ip/{ip}/{asn|country|city}?provider=sapics&source=geolite2
+```
+
+## Data sources
+
+| Provider | Kind | Sources | Updated |
+|---|---|---|---|
+| [sapics/ip-location-db](https://github.com/sapics/ip-location-db) | asn | `origin-asn`, `iptoasn`, `geolite2`, `dbip` | daily / twice weekly / monthly |
+| | country | `user-country`, `server-country`, `iptoasn`, `geolite2`, `dbip` | daily / twice weekly / monthly |
+| | city | `geolite2`, `dbip` | twice weekly / monthly |
+| [tdulcet/ip-geolocation-dbs](https://gitlab.com/tdulcet/ip-geolocation-dbs) | country | `server` (`geowhoisasn`), `iptoasn`, `ipinfo`, `geolite2`, `dbip`, `ip2location` | daily / weekly / monthly |
+| | city | `geolite2`, `dbip`, `ip2location` | weekly / monthly |
+
+Source names are `{provider}-{source}-{kind}`, e.g. `sapics-geolite2-city`.
+
+The sapics `routeviewsasndbip-asn`, `asn-country`, `geoasn-country` and
+`geowhoisasn-country` databases are no longer published upstream; these names
+are kept as aliases of `origin-asn` and `server-country`.
+
+Please follow the license of each database (GeoLite2 EULA, CC BY 4.0 for DB-IP,
+CC BY-SA 4.0 for IPinfo and IP2Location, PDDL for the others).
