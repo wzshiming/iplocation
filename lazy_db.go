@@ -11,7 +11,8 @@ import (
 )
 
 // LazyDB is a database that is opened on first use and kept up to date.
-// A remote database is downloaded into the cache directory (see CacheDir)
+// A remote database is downloaded into its cache directory (see
+// WithCachePath and DefaultCacheDir)
 // and refreshed in the background; a local file is reloaded when it changes.
 type LazyDB[T any] struct {
 	dbPath *url.URL
@@ -23,17 +24,21 @@ type LazyDB[T any] struct {
 	transform Transform
 
 	updatedInterval time.Duration
+	// cachePath is the cache directory given by WithCachePath;
+	// empty means DefaultCacheDir.
+	cachePath string
 
 	// swap is held for reading by lookups and for writing while the
 	// database file is replaced, so no lookup reads a released mapping.
 	swap sync.RWMutex
 
 	// mut guards the fields below.
-	mut       sync.Mutex
-	db        *DB[T]
-	cachePath string
-	updating  bool
-	updated   time.Time
+	mut sync.Mutex
+	db  *DB[T]
+	// cacheDir is the resolved cache directory, set on first download.
+	cacheDir string
+	updating bool
+	updated  time.Time
 	// nextRetry delays the next remote update after a failed attempt,
 	// so an unreachable source is not downloaded again on every lookup.
 	nextRetry time.Time
@@ -46,7 +51,27 @@ type LazyDB[T any] struct {
 type LazyDBOption func(o *lazyDBOptions)
 
 type lazyDBOptions struct {
-	transform Transform
+	transform      Transform
+	cachePath      string
+	updateInterval time.Duration
+}
+
+// WithCachePath stores downloaded files under dir instead of
+// DefaultCacheDir.
+func WithCachePath(dir string) LazyDBOption {
+	return func(o *lazyDBOptions) {
+		o.cachePath = dir
+	}
+}
+
+// WithUpdateInterval checks the remote file for updates every d instead of
+// following the upstream schedule; d <= 0 keeps the current interval.
+func WithUpdateInterval(d time.Duration) LazyDBOption {
+	return func(o *lazyDBOptions) {
+		if d > 0 {
+			o.updateInterval = d
+		}
+	}
 }
 
 // WithTransform rewrites the remote file after it is downloaded and
@@ -67,14 +92,16 @@ func MustLazyDB[T any](dbPath string, sep byte, rangeKind RangeKind, cacheLevel 
 }
 
 func NewLazyDB[T any](dbPath string, sep byte, rangeKind RangeKind, cacheLevel int, updateInterval time.Duration, opts ...LazyDBOption) (*LazyDB[T], error) {
-	var o lazyDBOptions
-	for _, opt := range opts {
-		opt(&o)
-	}
-
 	u, err := url.Parse(dbPath)
 	if err != nil {
 		return nil, err
+	}
+	return newLazyDB[T](u, sep, rangeKind, cacheLevel, lazyDBOptions{updateInterval: updateInterval}, opts)
+}
+
+func newLazyDB[T any](u *url.URL, sep byte, rangeKind RangeKind, cacheLevel int, o lazyDBOptions, opts []LazyDBOption) (*LazyDB[T], error) {
+	for _, opt := range opts {
+		opt(&o)
 	}
 
 	return &LazyDB[T]{
@@ -82,9 +109,33 @@ func NewLazyDB[T any](dbPath string, sep byte, rangeKind RangeKind, cacheLevel i
 		sep:             sep,
 		rangeKind:       rangeKind,
 		cacheLevel:      cacheLevel,
-		updatedInterval: updateInterval,
+		cachePath:       o.cachePath,
+		updatedInterval: o.updateInterval,
 		transform:       o.transform,
 	}, nil
+}
+
+// With returns a new, unloaded LazyDB for the same database with opts
+// applied on top of d's settings. d itself is left unchanged.
+func (d *LazyDB[T]) With(opts ...LazyDBOption) (*LazyDB[T], error) {
+	return newLazyDB[T](d.dbPath, d.sep, d.rangeKind, d.cacheLevel, lazyDBOptions{
+		transform:      d.transform,
+		cachePath:      d.cachePath,
+		updateInterval: d.updatedInterval,
+	}, opts)
+}
+
+// UpdateInterval is how often the remote file is checked for updates.
+func (d *LazyDB[T]) UpdateInterval() time.Duration {
+	return d.updatedInterval
+}
+
+// CachePath is the directory downloaded files are stored under.
+func (d *LazyDB[T]) CachePath() (string, error) {
+	if d.cachePath != "" {
+		return d.cachePath, nil
+	}
+	return DefaultCacheDir()
 }
 
 // retryInterval is how long to wait after a failed remote update.
@@ -110,7 +161,7 @@ func (d *LazyDB[T]) replace(f *fetched) error {
 }
 
 func (d *LazyDB[T]) updateFromRemote() {
-	f, err := fetch(context.Background(), d.cachePath, d.dbPath, true, d.transform)
+	f, err := fetch(context.Background(), d.cacheDir, d.dbPath, true, d.transform)
 	if err == nil && f != nil {
 		err = d.replace(f)
 	}
@@ -151,14 +202,14 @@ func (d *LazyDB[T]) init() error {
 			return nil
 		}
 
-		if d.cachePath == "" {
-			dir, err := CacheDir()
+		if d.cacheDir == "" {
+			dir, err := d.CachePath()
 			if err != nil {
 				return err
 			}
-			d.cachePath = dir
+			d.cacheDir = dir
 		}
-		path, modTime, err := downloadOrCache(d.cachePath, d.dbPath, false, d.transform)
+		path, modTime, err := downloadOrCache(d.cacheDir, d.dbPath, false, d.transform)
 		if err != nil {
 			d.lastErr = fmt.Errorf("unable to download %s file: %w", d.dbPath, err)
 			d.nextRetry = time.Now().Add(d.firstRetryInterval())

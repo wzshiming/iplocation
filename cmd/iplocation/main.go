@@ -35,11 +35,6 @@ var (
 		Use:           "iplocation",
 		SilenceUsage:  true,
 		SilenceErrors: true,
-		PersistentPreRun: func(cmd *cobra.Command, args []string) {
-			if cacheDir != "" {
-				iplocation.SetCacheDir(cacheDir)
-			}
-		},
 	}
 	cmdServer = cobra.Command{
 		Use:   "server",
@@ -54,9 +49,9 @@ var (
 		Short: "Run iplocation query",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			src, ok := source.Sources[querySource]
-			if !ok {
-				return fmt.Errorf("source not found: %s", querySource)
+			src, err := newSource(querySource)
+			if err != nil {
+				return err
 			}
 			addr, err := netip.ParseAddr(args[0])
 			if err != nil {
@@ -78,11 +73,11 @@ var (
 		Short: "Inject IP location",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			src, ok := source.Sources[querySource]
-			if !ok {
-				return fmt.Errorf("source not found: %s", querySource)
+			src, err := newSource(querySource)
+			if err != nil {
+				return err
 			}
-			_, err := io.Copy(os.Stdout, inject.NewReader(os.Stdin, func(addr netip.Addr) ([]byte, bool) {
+			_, err = io.Copy(os.Stdout, inject.NewReader(os.Stdin, func(addr netip.Addr) ([]byte, bool) {
 				data, err := src.Lookup(addr)
 				if err != nil {
 					return []byte(fmt.Sprintf("<>%s", addr)), true
@@ -115,10 +110,41 @@ func allSource() []string {
 	return keys
 }
 
+// newSource returns the named source, using the cache directory given by
+// --cache-dir if any.
+func newSource(name string) (source.Source, error) {
+	if cacheDir == "" {
+		src, ok := source.Sources[name]
+		if !ok {
+			return nil, fmt.Errorf("%w: %s", source.ErrUnknownSource, name)
+		}
+		return src, nil
+	}
+	return source.New(name, iplocation.WithCachePath(cacheDir))
+}
+
+// allSources returns every source, using the cache directory given by
+// --cache-dir if any.
+func allSources() (map[string]source.Source, error) {
+	sources := make(map[string]source.Source, len(source.Sources))
+	for name := range source.Sources {
+		src, err := newSource(name)
+		if err != nil {
+			return nil, err
+		}
+		sources[name] = src
+	}
+	return sources, nil
+}
+
 func runServer(ctx context.Context) error {
+	sources, err := allSources()
+	if err != nil {
+		return err
+	}
 	srv := &http.Server{
 		Addr:              addr,
-		Handler:           server.NewServer(source.Sources, server.WithTrustProxy(trustProxy)).ServeMux(),
+		Handler:           server.NewServer(sources, server.WithTrustProxy(trustProxy)).ServeMux(),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		// The first lookup of a source waits for its download.
@@ -140,7 +166,7 @@ func runServer(ctx context.Context) error {
 	fmt.Fprintln(os.Stderr, "shutting down")
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	err := srv.Shutdown(shutdownCtx)
+	err = srv.Shutdown(shutdownCtx)
 	if errors.Is(err, context.DeadlineExceeded) {
 		err = srv.Close()
 	}
@@ -152,7 +178,7 @@ func main() {
 	defer stop()
 	cmdServer.Flags().StringVar(&addr, "addr", ":8080", "http service address")
 	cmdServer.Flags().BoolVar(&trustProxy, "trust-proxy", false, "use X-Forwarded-For / X-Real-IP for /api/ip/me (only behind a reverse proxy)")
-	cmdRoot.PersistentFlags().StringVar(&cacheDir, "cache-dir", "", "directory to cache databases in (default $"+iplocation.CacheDirEnv+" or ~/.iplocation)")
+	cmdRoot.PersistentFlags().StringVar(&cacheDir, "cache-dir", "", "directory to cache databases in (default ~/.iplocation)")
 	cmdRoot.AddCommand(&cmdServer)
 	cmdRoot.AddCommand(&cmdQuery)
 	cmdRoot.AddCommand(&cmdList)

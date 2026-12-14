@@ -4,6 +4,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -181,15 +184,50 @@ func TestLazyDBFirstDownloadBackoff(t *testing.T) {
 	}
 }
 
-func TestCacheDir(t *testing.T) {
-	defer SetCacheDir("")
+type testCountry struct {
+	CountryCode string `json:"countryCode"`
+}
 
-	t.Setenv(CacheDirEnv, "/from/env")
-	if dir, _ := CacheDir(); dir != "/from/env" {
-		t.Errorf("CacheDir() = %q; want env value", dir)
+func TestLazyDBWithCachePath(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		// 1.1.1.0 - 1.1.1.255
+		_, _ = rw.Write([]byte("16843008,16843263,AU\n"))
+	}))
+	defer srv.Close()
+
+	base, err := NewLazyDB[testCountry](srv.URL+"/country.csv", ',', DecRange, 8, 24*time.Hour)
+	if err != nil {
+		t.Fatal(err)
 	}
-	SetCacheDir("/from/flag")
-	if dir, _ := CacheDir(); dir != "/from/flag" {
-		t.Errorf("CacheDir() = %q; want SetCacheDir value", dir)
+	if dir, _ := base.CachePath(); !strings.HasSuffix(dir, ".iplocation") {
+		t.Fatalf("default cache path = %q", dir)
+	}
+
+	cache := t.TempDir()
+	db, err := base.With(WithCachePath(cache), WithUpdateInterval(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dir, _ := db.CachePath(); dir != cache || db.UpdateInterval() != time.Hour {
+		t.Fatalf("With: cache path %q, interval %v", dir, db.UpdateInterval())
+	}
+	if dir, _ := base.CachePath(); dir == cache || base.UpdateInterval() != 24*time.Hour {
+		t.Fatal("With changed the receiver")
+	}
+	// A zero interval keeps the current one.
+	if kept, _ := db.With(WithUpdateInterval(0)); kept.UpdateInterval() != time.Hour {
+		t.Fatalf("WithUpdateInterval(0): interval %v", kept.UpdateInterval())
+	}
+
+	got, err := db.Lookup(netip.MustParseAddr("1.1.1.1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.CountryCode != "AU" {
+		t.Fatalf("country = %q; want AU", got.CountryCode)
+	}
+	host := strings.TrimPrefix(srv.URL, "http://")
+	if _, err := os.Stat(filepath.Join(cache, host, "country.csv")); err != nil {
+		t.Fatalf("not cached under the cache path: %v", err)
 	}
 }
