@@ -40,9 +40,14 @@ const (
 // stopped instead of starting over; If-Range with the response's ETag or
 // Last-Modified makes sure a file that changed in between is not spliced
 // with its old content.
-var httpClient = &http.Client{
-	Timeout:   30 * time.Minute,
-	Transport: httpseek.NewMustReaderTransport(baseTransport, httpseek.RetryWithBackoff(5, time.Second)),
+var httpClient = newHTTPClient(baseTransport)
+
+// newHTTPClient downloads databases over rt, resuming cut-off transfers.
+func newHTTPClient(rt http.RoundTripper) *http.Client {
+	return &http.Client{
+		Timeout:   30 * time.Minute,
+		Transport: httpseek.NewMustReaderTransport(rt, httpseek.RetryWithBackoff(5, time.Second)),
+	}
 }
 
 var baseTransport = &http.Transport{
@@ -138,7 +143,7 @@ func (f *fetched) discard() {
 // fetch downloads u into a temporary file next to its cache file.
 // If conditional is true and the server reports that the cached file is
 // still current, fetch returns nil and touches the cached file.
-func fetch(ctx context.Context, cachePath string, u *url.URL, conditional bool, transform Transform) (*fetched, error) {
+func fetch(ctx context.Context, client *http.Client, cachePath string, u *url.URL, conditional bool, transform Transform) (*fetched, error) {
 	file, comp := cacheFile(cachePath, u)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
@@ -156,7 +161,7 @@ func fetch(ctx context.Context, cachePath string, u *url.URL, conditional bool, 
 		}
 	}
 
-	resp, err := httpClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -172,7 +177,7 @@ func fetch(ctx context.Context, cachePath string, u *url.URL, conditional bool, 
 				return nil, nil
 			}
 			// The cached file is gone: download it again.
-			return fetch(ctx, cachePath, u, false, transform)
+			return fetch(ctx, client, cachePath, u, false, transform)
 		}
 		fallthrough
 	default:
@@ -202,7 +207,7 @@ func fetch(ctx context.Context, cachePath string, u *url.URL, conditional bool, 
 
 // downloadOrCache returns the cached copy of u, downloading it if it is not
 // cached yet or if force is true.
-func downloadOrCache(cachePath string, u *url.URL, force bool, transform Transform) (string, time.Time, error) {
+func downloadOrCache(client *http.Client, cachePath string, u *url.URL, force bool, transform Transform) (string, time.Time, error) {
 	file, _ := cacheFile(cachePath, u)
 
 	if !force {
@@ -212,7 +217,7 @@ func downloadOrCache(cachePath string, u *url.URL, force bool, transform Transfo
 		}
 	}
 
-	f, err := fetch(context.Background(), cachePath, u, false, transform)
+	f, err := fetch(context.Background(), client, cachePath, u, false, transform)
 	if err != nil {
 		return "", time.Time{}, err
 	}

@@ -2,7 +2,9 @@
 
 IP to ASN / country / city lookup backed by free, regularly updated databases.
 Databases are downloaded on first use, cached in `~/.iplocation`, and refreshed
-in the background following the upstream update schedule.
+in the background following the upstream update schedule. Downloads honor
+`HTTP_PROXY` and `HTTPS_PROXY`; a Go program can pass its own transport with
+`iplocation.WithTransport`, for example to download through a proxy dialer.
 
 ## Usage
 

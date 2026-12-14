@@ -231,3 +231,66 @@ func TestLazyDBWithCachePath(t *testing.T) {
 		t.Fatalf("not cached under the cache path: %v", err)
 	}
 }
+
+// redirectTransport sends every request to target, as a proxy would, and counts them.
+type redirectTransport struct {
+	target string
+	calls  atomic.Int32
+}
+
+func (rt *redirectTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	rt.calls.Add(1)
+	req = req.Clone(req.Context())
+	req.URL.Host = rt.target
+	req.Host = rt.target
+	return http.DefaultTransport.RoundTrip(req)
+}
+
+func TestLazyDBWithTransport(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		// 1.1.1.0 - 1.1.1.255
+		_, _ = rw.Write([]byte("16843008,16843263,AU\n"))
+	}))
+	defer srv.Close()
+
+	// The host only resolves through the transport.
+	base, err := NewLazyDB[testCountry]("http://iplocation.invalid/country.csv", ',', DecRange, 8, 24*time.Hour,
+		WithCachePath(t.TempDir()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt := &redirectTransport{target: strings.TrimPrefix(srv.URL, "http://")}
+	withRT, err := base.With(WithTransport(rt))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// With keeps the transport of its receiver.
+	db, err := withRT.With(WithUpdateInterval(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := db.Lookup(netip.MustParseAddr("1.1.1.1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.CountryCode != "AU" {
+		t.Fatalf("country = %q; want AU", got.CountryCode)
+	}
+	if n := rt.calls.Load(); n != 1 {
+		t.Fatalf("transport calls = %d; want 1", n)
+	}
+	// Background updates use it too.
+	waitUpdated(t, db)
+	if n := rt.calls.Load(); n != 2 {
+		t.Fatalf("transport calls after an update = %d; want 2", n)
+	}
+	// The receiver of With still uses the default transport, which cannot resolve the host.
+	fresh, err := base.With(WithCachePath(t.TempDir()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fresh.Lookup(netip.MustParseAddr("1.1.1.1")); err == nil {
+		t.Fatal("the default transport reached iplocation.invalid")
+	}
+}
