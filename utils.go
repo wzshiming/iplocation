@@ -44,9 +44,6 @@ func lowerHexDigit(c byte) byte {
 	return c
 }
 
-// anyNumberCompare compares two unsigned decimal or hexadecimal numbers
-// encoded as text. Leading zeros and the letter case of hex digits are ignored,
-// so data files that are zero padded or upper case match the generated keys.
 func keySepAfter1(s byte) func(a []byte) ([]byte, []byte) {
 	return func(a []byte) ([]byte, []byte) {
 		i := bytes.IndexByte(a, s)
@@ -111,6 +108,9 @@ func cmpAddrInPrefix(a, b []byte) int {
 	return addr.Compare(prefix.Masked().Addr())
 }
 
+// anyNumberCompare compares two unsigned decimal or hexadecimal numbers
+// encoded as text. Leading zeros and the letter case of hex digits are ignored,
+// so data files that are zero padded or upper case match the generated keys.
 func anyNumberCompare(a, b []byte) int {
 	a = trimLeadingZeros(a)
 	b = trimLeadingZeros(b)
@@ -155,6 +155,11 @@ func cmpInBetween(s byte) func(a, b []byte) int {
 }
 
 func ip2NumberDec(addr netip.Addr) ([]byte, error) {
+	if addr.Is4() {
+		b := addr.As4()
+		n := uint64(b[0])<<24 | uint64(b[1])<<16 | uint64(b[2])<<8 | uint64(b[3])
+		return strconv.AppendUint(nil, n, 10), nil
+	}
 	bi := big.NewInt(0)
 	bi.SetBytes(addr.AsSlice())
 	return strings2Bytes(bi.String()), nil
@@ -164,30 +169,33 @@ func ip2NumberHex(addr netip.Addr) ([]byte, error) {
 	return strings2Bytes(hex.EncodeToString(addr.AsSlice())), nil
 }
 
-func bytesToStruct(s byte) func(b []byte, v any) error {
-	return func(b []byte, v any) error {
-		val := reflect.ValueOf(v)
-		if val.Kind() != reflect.Ptr {
-			return errors.New("not a pointer")
+// bytesToStruct returns a function that splits a line into the string
+// fields of the struct T. The struct is checked once, not on every line.
+func bytesToStruct[T any](s byte) (func(b []byte, v *T) error, error) {
+	typ := reflect.TypeOf((*T)(nil)).Elem()
+	if typ.Kind() != reflect.Struct {
+		return nil, fmt.Errorf("%s is not a struct", typ)
+	}
+	n := typ.NumField()
+	for i := 0; i < n; i++ {
+		f := typ.Field(i)
+		if f.Type.Kind() != reflect.String {
+			return nil, fmt.Errorf("field %s of %s is not a string", f.Name, typ)
 		}
-
-		val = val.Elem()
-
-		n := val.NumField()
-
-		items := splitFields(b, s, n)
-		for i, item := range items {
-			field := val.Field(i)
-			if field.Kind() != reflect.String {
-				return fmt.Errorf("field %d not a string", i)
-			}
-			if !field.CanSet() {
-				return fmt.Errorf("cannot set field %d", i)
-			}
-			field.SetString(unquote(bytes2String(item)))
+		if !f.IsExported() {
+			return nil, fmt.Errorf("field %s of %s is not exported", f.Name, typ)
+		}
+	}
+	return func(b []byte, v *T) error {
+		if v == nil {
+			return errors.New("nil pointer")
+		}
+		val := reflect.ValueOf(v).Elem()
+		for i, item := range splitFields(b, s, n) {
+			val.Field(i).SetString(unquote(bytes2String(item)))
 		}
 		return nil
-	}
+	}, nil
 }
 
 // splitFields splits b into at most n fields separated by sep.

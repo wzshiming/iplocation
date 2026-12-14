@@ -3,16 +3,21 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/netip"
 	"os"
+	"os/signal"
 	"sort"
 	"strings"
+	"syscall"
+	"time"
 
 	"github.com/spf13/cobra"
 
+	"github.com/wzshiming/iplocation"
 	"github.com/wzshiming/iplocation/inject"
 	"github.com/wzshiming/iplocation/server"
 	"github.com/wzshiming/iplocation/source"
@@ -20,20 +25,28 @@ import (
 
 var (
 	addr        string
+	trustProxy  bool
+	cacheDir    string
 	querySource string = "sapics-geolite2-city"
 )
 
 var (
 	cmdRoot = cobra.Command{
-		Use: "iplocation",
+		Use:           "iplocation",
+		SilenceUsage:  true,
+		SilenceErrors: true,
+		PersistentPreRun: func(cmd *cobra.Command, args []string) {
+			if cacheDir != "" {
+				iplocation.SetCacheDir(cacheDir)
+			}
+		},
 	}
 	cmdServer = cobra.Command{
 		Use:   "server",
 		Short: "Run iplocation server",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			server := server.NewServer(source.Sources)
-			return http.ListenAndServe(addr, server.ServeMux())
+			return runServer(cmd.Context())
 		},
 	}
 	cmdQuery = cobra.Command{
@@ -102,16 +115,53 @@ func allSource() []string {
 	return keys
 }
 
+func runServer(ctx context.Context) error {
+	srv := &http.Server{
+		Addr:              addr,
+		Handler:           server.NewServer(source.Sources, server.WithTrustProxy(trustProxy)).ServeMux(),
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		// The first lookup of a source waits for its download.
+		WriteTimeout: 30 * time.Minute,
+		IdleTimeout:  2 * time.Minute,
+	}
+
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- srv.ListenAndServe()
+	}()
+
+	select {
+	case err := <-errCh:
+		return err
+	case <-ctx.Done():
+	}
+
+	fmt.Fprintln(os.Stderr, "shutting down")
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	err := srv.Shutdown(shutdownCtx)
+	if errors.Is(err, context.DeadlineExceeded) {
+		err = srv.Close()
+	}
+	return err
+}
+
 func main() {
-	ctx := context.Background()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 	cmdServer.Flags().StringVar(&addr, "addr", ":8080", "http service address")
+	cmdServer.Flags().BoolVar(&trustProxy, "trust-proxy", false, "use X-Forwarded-For / X-Real-IP for /api/ip/me (only behind a reverse proxy)")
+	cmdRoot.PersistentFlags().StringVar(&cacheDir, "cache-dir", "", "directory to cache databases in (default $"+iplocation.CacheDirEnv+" or ~/.iplocation)")
 	cmdRoot.AddCommand(&cmdServer)
 	cmdRoot.AddCommand(&cmdQuery)
 	cmdRoot.AddCommand(&cmdList)
 	cmdRoot.AddCommand(&injectServer)
 	cmdRoot.PersistentFlags().StringVar(&querySource, "source", querySource, "one of ("+strings.Join(allSourceList, ", ")+")")
 	err := cmdRoot.ExecuteContext(ctx)
+	stop()
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		fmt.Fprintln(os.Stderr, "Error:", err)
+		os.Exit(1)
 	}
 }

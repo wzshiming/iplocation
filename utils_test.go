@@ -108,7 +108,10 @@ type testRecord struct {
 }
 
 func TestBytesToStruct(t *testing.T) {
-	f := bytesToStruct(',')
+	f, err := bytesToStruct[testRecord](',')
+	if err != nil {
+		t.Fatal(err)
+	}
 	var r testRecord
 	if err := f([]byte(`1,2,US,"New York, NY"`), &r); err != nil {
 		t.Fatal(err)
@@ -130,16 +133,24 @@ func TestBytesToStruct(t *testing.T) {
 	type cityRecord struct {
 		Country, City, Lat, Lon string
 	}
+	fc, err := bytesToStruct[cityRecord](',')
+	if err != nil {
+		t.Fatal(err)
+	}
 	var c cityRecord
-	if err := f([]byte(`JP,"Misato, Saitama",35.8437,139.883`), &c); err != nil {
+	if err := fc([]byte(`JP,"Misato, Saitama",35.8437,139.883`), &c); err != nil {
 		t.Fatal(err)
 	}
 	if c != (cityRecord{"JP", "Misato, Saitama", "35.8437", "139.883"}) {
 		t.Errorf("got %+v", c)
 	}
 
-	if err := f([]byte("a"), r); err == nil {
-		t.Error("expected error for non-pointer")
+	type badRecord struct {
+		Name string
+		Age  int
+	}
+	if _, err := bytesToStruct[badRecord](','); err == nil {
+		t.Error("expected error for a non-string field")
 	}
 }
 

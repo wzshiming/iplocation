@@ -4,13 +4,16 @@ import (
 	"archive/zip"
 	"bufio"
 	"compress/gzip"
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
-	"path"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -27,6 +30,26 @@ const (
 	compressionZip
 )
 
+// httpClient downloads databases. Some are hundreds of megabytes, so the
+// whole transfer may take a while, but a server that stops answering must
+// not hang an update forever.
+var httpClient = &http.Client{
+	Timeout: 30 * time.Minute,
+	Transport: &http.Transport{
+		Proxy: http.ProxyFromEnvironment,
+		DialContext: (&net.Dialer{
+			Timeout:   30 * time.Second,
+			KeepAlive: 30 * time.Second,
+		}).DialContext,
+		ForceAttemptHTTP2:     true,
+		MaxIdleConns:          10,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ResponseHeaderTimeout: time.Minute,
+		ExpectContinueTimeout: time.Second,
+	},
+}
+
 // cacheFile returns the local path a remote file is cached at.
 // A ".gz" or ".zip" suffix is dropped because the file is stored decompressed.
 func cacheFile(cachePath string, u *url.URL) (string, compression) {
@@ -40,11 +63,138 @@ func cacheFile(cachePath string, u *url.URL) (string, compression) {
 		c = compressionZip
 		p = strings.TrimSuffix(p, ".zip")
 	}
-	return path.Join(cachePath, u.Host, p), c
+	return filepath.Join(cachePath, u.Host, filepath.FromSlash(p)), c
 }
 
-func downloadOrCache(cachePath string, u *url.URL, force bool, transform Transform) (string, time.Time, error) {
+// cacheMeta holds the validators of a cached file, sent back to the server
+// so that an unchanged database is not downloaded again.
+type cacheMeta struct {
+	ETag         string `json:"etag,omitempty"`
+	LastModified string `json:"lastModified,omitempty"`
+}
+
+func metaFile(file string) string {
+	return file + ".meta.json"
+}
+
+func readMeta(file string) cacheMeta {
+	var m cacheMeta
+	data, err := os.ReadFile(metaFile(file))
+	if err == nil {
+		_ = json.Unmarshal(data, &m)
+	}
+	return m
+}
+
+func writeMeta(file string, m cacheMeta) error {
+	if m == (cacheMeta{}) {
+		err := os.Remove(metaFile(file))
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	data, err := json.Marshal(m)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(metaFile(file), data, 0600)
+}
+
+// fetched is a downloaded file that has not been installed in the cache yet.
+type fetched struct {
+	file string // where the file is cached
+	tmp  string // where the file was downloaded
+	meta cacheMeta
+}
+
+// install moves the downloaded file to its place in the cache.
+func (f *fetched) install() error {
+	err := os.Rename(f.tmp, f.file)
+	if err != nil {
+		_ = os.Remove(f.tmp)
+		return err
+	}
+	// The validators only save bandwidth: an error here is not worth
+	// failing the update for.
+	_ = writeMeta(f.file, f.meta)
+	return nil
+}
+
+// discard removes the downloaded file.
+func (f *fetched) discard() {
+	_ = os.Remove(f.tmp)
+}
+
+// fetch downloads u into a temporary file next to its cache file.
+// If conditional is true and the server reports that the cached file is
+// still current, fetch returns nil and touches the cached file.
+func fetch(ctx context.Context, cachePath string, u *url.URL, conditional bool, transform Transform) (*fetched, error) {
 	file, comp := cacheFile(cachePath, u)
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "wzshiming/iplocation")
+	if conditional {
+		m := readMeta(file)
+		if m.ETag != "" {
+			req.Header.Set("If-None-Match", m.ETag)
+		}
+		if m.LastModified != "" {
+			req.Header.Set("If-Modified-Since", m.LastModified)
+		}
+	}
+
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusNotModified:
+		if conditional {
+			now := time.Now()
+			err = os.Chtimes(file, now, now)
+			if err == nil {
+				return nil, nil
+			}
+			// The cached file is gone: download it again.
+			return fetch(ctx, cachePath, u, false, transform)
+		}
+		fallthrough
+	default:
+		return nil, fmt.Errorf("unexpected status code %d for %s", resp.StatusCode, u)
+	}
+
+	err = os.MkdirAll(filepath.Dir(file), 0700)
+	if err != nil {
+		return nil, err
+	}
+
+	tmp := file + ".tmp"
+	err = writeBody(file, tmp, resp.Body, comp, transform)
+	if err != nil {
+		_ = os.Remove(tmp)
+		return nil, err
+	}
+	return &fetched{
+		file: file,
+		tmp:  tmp,
+		meta: cacheMeta{
+			ETag:         resp.Header.Get("ETag"),
+			LastModified: resp.Header.Get("Last-Modified"),
+		},
+	}, nil
+}
+
+// downloadOrCache returns the cached copy of u, downloading it if it is not
+// cached yet or if force is true.
+func downloadOrCache(cachePath string, u *url.URL, force bool, transform Transform) (string, time.Time, error) {
+	file, _ := cacheFile(cachePath, u)
 
 	if !force {
 		fi, err := os.Stat(file)
@@ -53,37 +203,12 @@ func downloadOrCache(cachePath string, u *url.URL, force bool, transform Transfo
 		}
 	}
 
-	req, err := http.NewRequest(http.MethodGet, u.String(), nil)
+	f, err := fetch(context.Background(), cachePath, u, false, transform)
 	if err != nil {
 		return "", time.Time{}, err
 	}
-	req.Header.Set("User-Agent", "wzshiming/iplocation")
-
-	resp, err := http.DefaultClient.Do(req)
+	err = f.install()
 	if err != nil {
-		return "", time.Time{}, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return "", time.Time{}, fmt.Errorf("unexpected status code %d for %s", resp.StatusCode, u)
-	}
-
-	err = os.MkdirAll(path.Dir(file), 0700)
-	if err != nil {
-		return "", time.Time{}, err
-	}
-
-	tmp := file + ".tmp"
-	err = writeBody(file, tmp, resp.Body, comp, transform)
-	if err != nil {
-		_ = os.Remove(tmp)
-		return "", time.Time{}, err
-	}
-
-	err = os.Rename(tmp, file)
-	if err != nil {
-		_ = os.Remove(tmp)
 		return "", time.Time{}, err
 	}
 	return file, time.Now(), nil
@@ -158,6 +283,9 @@ func writeFile(file string, r io.Reader, transform Transform) error {
 		if err == nil {
 			err = w.Flush()
 		}
+	}
+	if err == nil {
+		err = f.Sync()
 	}
 	if err != nil {
 		_ = f.Close()
