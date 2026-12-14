@@ -92,11 +92,6 @@ func (d *RawDB) Lookup(addr netip.Addr) ([]byte, error) {
 	return bytes.Clone(iter.Value()), nil
 }
 
-// Reload maps the file again, e.g. after it was changed.
-func (d *RawDB) Reload() error {
-	return d.Close()
-}
-
 // Close releases the file mapping. A later Lookup maps the file again,
 // so Close may also be used to pick up a file that was replaced.
 // It must not run concurrently with Lookup.

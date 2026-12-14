@@ -39,11 +39,6 @@ func (d *DB[T]) Lookup(addr netip.Addr) (*T, error) {
 	return &t, nil
 }
 
-// Reload maps the file again, e.g. after it was changed.
-func (d *DB[T]) Reload() error {
-	return d.db.Reload()
-}
-
 // Close releases the file mapping. A later Lookup maps the file again.
 // It must not run concurrently with Lookup.
 func (d *DB[T]) Close() error {
