@@ -40,7 +40,7 @@ func TestDownloadOrCacheGzip(t *testing.T) {
 	// Downloading twice must request the same remote path: the URL must not
 	// be modified by the first download.
 	for i := 0; i < 2; i++ {
-		file, _, err := downloadOrCache(cache, u, true, nil)
+		file, _, err := downloadOrCache(httpClient, cache, u, true, nil)
 		if err != nil {
 			t.Fatalf("download %d: %v", i, err)
 		}
@@ -76,7 +76,7 @@ func TestDownloadOrCacheError(t *testing.T) {
 
 	u, _ := url.Parse(srv.URL + "/missing.csv")
 	cache := t.TempDir()
-	if _, _, err := downloadOrCache(cache, u, false, nil); err == nil {
+	if _, _, err := downloadOrCache(httpClient, cache, u, false, nil); err == nil {
 		t.Fatal("expected error")
 	}
 	file, _ := cacheFile(cache, u)
@@ -99,7 +99,7 @@ func TestDownloadOrCacheZipTransform(t *testing.T) {
 
 	u, _ := url.Parse(srv.URL + "/db.csv.zip")
 	cache := t.TempDir()
-	file, _, err := downloadOrCache(cache, u, true, CIDRCSVToRawRange)
+	file, _, err := downloadOrCache(httpClient, cache, u, true, CIDRCSVToRawRange)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +141,7 @@ func TestDownloadOrCacheResume(t *testing.T) {
 	defer srv.Close()
 
 	u, _ := url.Parse(srv.URL + "/db.csv")
-	file, _, err := downloadOrCache(t.TempDir(), u, true, nil)
+	file, _, err := downloadOrCache(httpClient, t.TempDir(), u, true, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
