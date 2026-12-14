@@ -1,6 +1,7 @@
 package iplocation
 
 import (
+	"archive/zip"
 	"bytes"
 	"compress/gzip"
 	"net/http"
@@ -37,7 +38,7 @@ func TestDownloadOrCacheGzip(t *testing.T) {
 	// Downloading twice must request the same remote path: the URL must not
 	// be modified by the first download.
 	for i := 0; i < 2; i++ {
-		file, _, err := downloadOrCache(cache, u, true)
+		file, _, err := downloadOrCache(cache, u, true, nil)
 		if err != nil {
 			t.Fatalf("download %d: %v", i, err)
 		}
@@ -73,11 +74,43 @@ func TestDownloadOrCacheError(t *testing.T) {
 
 	u, _ := url.Parse(srv.URL + "/missing.csv")
 	cache := t.TempDir()
-	if _, _, err := downloadOrCache(cache, u, false); err == nil {
+	if _, _, err := downloadOrCache(cache, u, false, nil); err == nil {
 		t.Fatal("expected error")
 	}
 	file, _ := cacheFile(cache, u)
 	if _, err := os.Stat(file); !os.IsNotExist(err) {
 		t.Errorf("cache file should not exist: %v", err)
+	}
+}
+
+func TestDownloadOrCacheZipTransform(t *testing.T) {
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	w, _ := zw.Create("db-20261214.csv")
+	_, _ = w.Write([]byte("network,country\n1.0.1.0/24,CN\n1.0.0.0/16,AU\n"))
+	_ = zw.Close()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		_, _ = rw.Write(buf.Bytes())
+	}))
+	defer srv.Close()
+
+	u, _ := url.Parse(srv.URL + "/db.csv.zip")
+	cache := t.TempDir()
+	file, _, err := downloadOrCache(cache, u, true, CIDRCSVToRawRange)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Base(file) != "db.csv" {
+		t.Errorf("cache file = %q; want db.csv", file)
+	}
+	got, _ := os.ReadFile(file)
+	want := "1.0.0.0\t1.0.0.255\tAU\n1.0.1.0\t1.0.1.255\tCN\n1.0.2.0\t1.0.255.255\tAU\n"
+	if string(got) != want {
+		t.Errorf("content = %q; want %q", got, want)
+	}
+	entries, _ := os.ReadDir(filepath.Dir(file))
+	if len(entries) != 1 {
+		t.Errorf("temporary files left behind: %v", entries)
 	}
 }

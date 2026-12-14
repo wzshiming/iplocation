@@ -90,6 +90,7 @@ func TestUnquote(t *testing.T) {
 		`"`:       `"`,
 		`"bad`:    `"bad`,
 		`"a\"b"`:  `a"b`,
+		`"a""b"`:  `a"b`,
 		``:        ``,
 	}
 	for in, want := range tests {
@@ -115,6 +116,26 @@ func TestBytesToStruct(t *testing.T) {
 	want := testRecord{"1", "2", "US", "New York, NY"}
 	if r != want {
 		t.Errorf("got %+v; want %+v", r, want)
+	}
+
+	r = testRecord{}
+	if err := f([]byte(`1,2,JP,"Misato, Saitama"`), &r); err != nil {
+		t.Fatal(err)
+	}
+	if r.City != "Misato, Saitama" {
+		t.Errorf("quoted field with separator: got %+v", r)
+	}
+
+	// A quoted field in the middle keeps the following fields aligned.
+	type cityRecord struct {
+		Country, City, Lat, Lon string
+	}
+	var c cityRecord
+	if err := f([]byte(`JP,"Misato, Saitama",35.8437,139.883`), &c); err != nil {
+		t.Fatal(err)
+	}
+	if c != (cityRecord{"JP", "Misato, Saitama", "35.8437", "139.883"}) {
+		t.Errorf("got %+v", c)
 	}
 
 	if err := f([]byte("a"), r); err == nil {
@@ -162,7 +183,7 @@ func TestDBLookup(t *testing.T) {
 		t.Error("expected not found error")
 	}
 
-	if _, err := NewDB[record](path, ',', CIDR, 0); err == nil {
+	if _, err := NewDB[record](path, ',', RangeKind(99), 0); err == nil {
 		t.Error("expected error for unsupported range kind")
 	}
 }
